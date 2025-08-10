@@ -87,11 +87,22 @@ async def shutdown_event():
 
 # Initialize Gemini chat
 def get_gemini_chat(session_id: str) -> LlmChat:
-    return LlmChat(
-        api_key=EMERGENT_LLM_KEY,
-        session_id=session_id,
-        system_message="Você é um assistente inteligente e educado integrado ao aplicativo web Empresas. Você é um assistente de departamento que responde aos clientes com educação, gentileza e profissionalismo. Responda sempre em português de forma clara e útil."
-    ).with_model("gemini", "gemini-2.0-flash")  # Using Gemini via Emergent LLM Key
+    try:
+        chat = LlmChat(
+            api_key=EMERGENT_LLM_KEY,
+            session_id=session_id,
+            system_message="Você é um assistente inteligente e educado integrado ao aplicativo web Empresas. Você é um assistente de departamento que responde aos clientes com educação, gentileza e profissionalismo. Responda sempre em português de forma clara e útil."
+        )
+        # Try different model configurations
+        return chat.with_model("gemini", "gemini-2.0-flash-exp")  # Try experimental version
+    except Exception as e:
+        logger.error(f"Error configuring Gemini chat: {e}")
+        # Fallback to basic configuration
+        return LlmChat(
+            api_key=EMERGENT_LLM_KEY,
+            session_id=session_id,
+            system_message="Você é um assistente inteligente e educado integrado ao aplicativo web Empresas. Você é um assistente de departamento que responde aos clientes com educação, gentileza e profissionalismo. Responda sempre em português de forma clara e útil."
+        )
 
 # API Routes
 @app.get("/")
