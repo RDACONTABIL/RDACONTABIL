@@ -191,9 +191,12 @@ async def send_message(chat_id: str, request: SendMessageRequest):
 
         # Generate AI response using Gemini
         try:
+            logger.info(f"Generating AI response for chat {chat_id}")
             gemini_chat = get_gemini_chat(chat_id)
             user_msg = UserMessage(text=request.message)
+            logger.info(f"Sending message to Gemini: {request.message[:50]}...")
             ai_response = await gemini_chat.send_message(user_msg)
+            logger.info(f"Received AI response: {ai_response[:50]}...")
             
             # Save AI response
             ai_message_id = str(uuid.uuid4())
@@ -220,6 +223,10 @@ async def send_message(chat_id: str, request: SendMessageRequest):
 
         except Exception as ai_error:
             logger.error(f"Error generating AI response: {ai_error}")
+            logger.error(f"Error type: {type(ai_error).__name__}")
+            import traceback
+            logger.error(f"Traceback: {traceback.format_exc()}")
+            
             # Save error message
             ai_message_id = str(uuid.uuid4())
             ai_message_doc = {
