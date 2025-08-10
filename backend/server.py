@@ -91,7 +91,7 @@ def get_gemini_chat(session_id: str) -> LlmChat:
         api_key=EMERGENT_LLM_KEY,
         session_id=session_id,
         system_message="Você é um assistente inteligente integrado ao aplicativo web Empresas. Responda de forma útil, amigável e concisa em português."
-    ).with_model("gemini", "gemini-2.0-flash")
+    ).with_model("openai", "gpt-4o-mini")  # Using OpenAI via Emergent LLM Key for better reliability
 
 # API Routes
 @app.get("/")
