@@ -1,75 +1,231 @@
-from fastapi import FastAPI, APIRouter
-from dotenv import load_dotenv
-from starlette.middleware.cors import CORSMiddleware
-from motor.motor_asyncio import AsyncIOMotorClient
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 import os
-import logging
-from pathlib import Path
-from pydantic import BaseModel, Field
-from typing import List
-import uuid
+import uvicorn
+import asyncio
+from typing import List, Optional
 from datetime import datetime
+import uuid
+from motor.motor_asyncio import AsyncIOMotorClient
+import subprocess
+import sys
+import logging
 
+# Configure logging
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
 
-ROOT_DIR = Path(__file__).parent
-load_dotenv(ROOT_DIR / '.env')
+# Install emergentintegrations if not already installed
+try:
+    from emergentintegrations.llm.chat import LlmChat, UserMessage
+except ImportError:
+    logger.info("Installing emergentintegrations...")
+    subprocess.check_call([
+        sys.executable, "-m", "pip", "install", "emergentintegrations", 
+        "--extra-index-url", "https://d33sy5i8bnduwe.cloudfront.net/simple/"
+    ])
+    from emergentintegrations.llm.chat import LlmChat, UserMessage
 
-# MongoDB connection
-mongo_url = os.environ['MONGO_URL']
-client = AsyncIOMotorClient(mongo_url)
-db = client[os.environ['DB_NAME']]
-
-# Create the main app without a prefix
 app = FastAPI()
 
-# Create a router with the /api prefix
-api_router = APIRouter(prefix="/api")
-
-
-# Define Models
-class StatusCheck(BaseModel):
-    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    client_name: str
-    timestamp: datetime = Field(default_factory=datetime.utcnow)
-
-class StatusCheckCreate(BaseModel):
-    client_name: str
-
-# Add your routes to the router instead of directly to app
-@api_router.get("/")
-async def root():
-    return {"message": "Hello World"}
-
-@api_router.post("/status", response_model=StatusCheck)
-async def create_status_check(input: StatusCheckCreate):
-    status_dict = input.dict()
-    status_obj = StatusCheck(**status_dict)
-    _ = await db.status_checks.insert_one(status_obj.dict())
-    return status_obj
-
-@api_router.get("/status", response_model=List[StatusCheck])
-async def get_status_checks():
-    status_checks = await db.status_checks.find().to_list(1000)
-    return [StatusCheck(**status_check) for status_check in status_checks]
-
-# Include the router in the main app
-app.include_router(api_router)
-
+# CORS middleware
 app.add_middleware(
     CORSMiddleware,
+    allow_origins=["*"],
     allow_credentials=True,
-    allow_origins=os.environ.get('CORS_ORIGINS', '*').split(','),
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
-logger = logging.getLogger(__name__)
+# Get environment variables
+MONGO_URL = os.environ.get("MONGO_URL", "mongodb://localhost:27017")
+EMERGENT_LLM_KEY = os.environ.get("EMERGENT_LLM_KEY", "sk-emergent-530D38c7985E0730c5")
 
-@app.on_event("shutdown")
-async def shutdown_db_client():
-    client.close()
+# MongoDB client
+client = None
+database = None
+
+# Pydantic models
+class ChatMessage(BaseModel):
+    id: str
+    chat_id: str
+    sender: str  # 'user' or 'ai'
+    message: str
+    timestamp: datetime
+    avatar: Optional[str] = None
+
+class SendMessageRequest(BaseModel):
+    chat_id: str
+    message: str
+
+class CreateChatRequest(BaseModel):
+    name: str
+
+class Chat(BaseModel):
+    id: str
+    name: str
+    last_message: Optional[str] = None
+    last_activity: datetime
+    avatar: Optional[str] = None
+
+@app.on_event("startup")
+async def startup_event():
+    global client, database
+    try:
+        client = AsyncIOMotorClient(MONGO_URL)
+        database = client.empresas_whatsapp
+        logger.info("Connected to MongoDB")
+    except Exception as e:
+        logger.error(f"Failed to connect to MongoDB: {e}")
+
+@app.on_event("shutdown") 
+async def shutdown_event():
+    if client:
+        client.close()
+
+# Initialize Gemini chat
+def get_gemini_chat(session_id: str) -> LlmChat:
+    return LlmChat(
+        api_key=EMERGENT_LLM_KEY,
+        session_id=session_id,
+        system_message="Você é um assistente inteligente integrado ao aplicativo web Empresas. Responda de forma útil, amigável e concisa em português."
+    ).with_model("gemini", "gemini-2.0-flash")
+
+# API Routes
+@app.get("/")
+def read_root():
+    return {"message": "Empresas WhatsApp API está funcionando!"}
+
+@app.get("/api/chats", response_model=List[Chat])
+async def get_chats():
+    try:
+        chats_cursor = database.chats.find().sort("last_activity", -1)
+        chats = []
+        async for chat in chats_cursor:
+            chats.append(Chat(
+                id=chat["_id"],
+                name=chat["name"],
+                last_message=chat.get("last_message"),
+                last_activity=chat["last_activity"],
+                avatar=chat.get("avatar")
+            ))
+        return chats
+    except Exception as e:
+        logger.error(f"Error getting chats: {e}")
+        raise HTTPException(status_code=500, detail="Erro ao buscar chats")
+
+@app.post("/api/chats", response_model=Chat)
+async def create_chat(request: CreateChatRequest):
+    try:
+        chat_id = str(uuid.uuid4())
+        chat_doc = {
+            "_id": chat_id,
+            "name": request.name,
+            "last_message": None,
+            "last_activity": datetime.utcnow(),
+            "avatar": f"https://ui-avatars.com/api/?name={request.name}&background=10b981&color=fff"
+        }
+        await database.chats.insert_one(chat_doc)
+        return Chat(**chat_doc, id=chat_doc["_id"])
+    except Exception as e:
+        logger.error(f"Error creating chat: {e}")
+        raise HTTPException(status_code=500, detail="Erro ao criar chat")
+
+@app.get("/api/chats/{chat_id}/messages", response_model=List[ChatMessage])
+async def get_messages(chat_id: str):
+    try:
+        messages_cursor = database.messages.find({"chat_id": chat_id}).sort("timestamp", 1)
+        messages = []
+        async for msg in messages_cursor:
+            messages.append(ChatMessage(
+                id=msg["_id"],
+                chat_id=msg["chat_id"],
+                sender=msg["sender"],
+                message=msg["message"],
+                timestamp=msg["timestamp"],
+                avatar=msg.get("avatar")
+            ))
+        return messages
+    except Exception as e:
+        logger.error(f"Error getting messages: {e}")
+        raise HTTPException(status_code=500, detail="Erro ao buscar mensagens")
+
+@app.post("/api/chats/{chat_id}/messages", response_model=ChatMessage)
+async def send_message(chat_id: str, request: SendMessageRequest):
+    try:
+        # Save user message
+        message_id = str(uuid.uuid4())
+        user_message_doc = {
+            "_id": message_id,
+            "chat_id": chat_id,
+            "sender": "user",
+            "message": request.message,
+            "timestamp": datetime.utcnow(),
+            "avatar": "https://ui-avatars.com/api/?name=User&background=3b82f6&color=fff"
+        }
+        await database.messages.insert_one(user_message_doc)
+
+        # Update chat last message
+        await database.chats.update_one(
+            {"_id": chat_id},
+            {
+                "$set": {
+                    "last_message": request.message,
+                    "last_activity": datetime.utcnow()
+                }
+            }
+        )
+
+        # Generate AI response using Gemini
+        try:
+            gemini_chat = get_gemini_chat(chat_id)
+            user_msg = UserMessage(text=request.message)
+            ai_response = await gemini_chat.send_message(user_msg)
+            
+            # Save AI response
+            ai_message_id = str(uuid.uuid4())
+            ai_message_doc = {
+                "_id": ai_message_id,
+                "chat_id": chat_id,
+                "sender": "ai",
+                "message": ai_response,
+                "timestamp": datetime.utcnow(),
+                "avatar": "https://ui-avatars.com/api/?name=Gemini&background=10b981&color=fff"
+            }
+            await database.messages.insert_one(ai_message_doc)
+
+            # Update chat with AI response as last message
+            await database.chats.update_one(
+                {"_id": chat_id},
+                {
+                    "$set": {
+                        "last_message": ai_response[:50] + "..." if len(ai_response) > 50 else ai_response,
+                        "last_activity": datetime.utcnow()
+                    }
+                }
+            )
+
+        except Exception as ai_error:
+            logger.error(f"Error generating AI response: {ai_error}")
+            # Save error message
+            ai_message_id = str(uuid.uuid4())
+            ai_message_doc = {
+                "_id": ai_message_id,
+                "chat_id": chat_id,
+                "sender": "ai",
+                "message": "Desculpe, ocorreu um erro ao processar sua mensagem. Tente novamente.",
+                "timestamp": datetime.utcnow(),
+                "avatar": "https://ui-avatars.com/api/?name=Gemini&background=ef4444&color=fff"
+            }
+            await database.messages.insert_one(ai_message_doc)
+
+        return ChatMessage(**user_message_doc, id=user_message_doc["_id"])
+
+    except Exception as e:
+        logger.error(f"Error sending message: {e}")
+        raise HTTPException(status_code=500, detail="Erro ao enviar mensagem")
+
+if __name__ == "__main__":
+    uvicorn.run(app, host="0.0.0.0", port=8001)
