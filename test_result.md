@@ -180,3 +180,5 @@ test_plan:
 agent_communication:
     - agent: "main"
       message: "Fixed the Gemini model configuration in get_gemini_chat function. Changed from using OpenAI model to proper Gemini model (gemini-2.0-flash). Updated system message for department assistant role. Need to test if AI responses are now working correctly."
+    - agent: "testing"
+      message: "BACKEND TESTING COMPLETE: All API endpoints working correctly (100% test success rate). CRITICAL ISSUE IDENTIFIED: Gemini AI integration fails in server environment with connection errors, despite working perfectly in direct tests. This indicates a network/environment configuration issue in the server context that prevents LiteLLM from connecting to AI services. The emergentintegrations library works fine outside the server but fails within FastAPI. Recommend using websearch tool to find solution for LiteLLM connection issues in containerized environments."
