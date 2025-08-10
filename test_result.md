@@ -109,13 +109,16 @@ backend:
     implemented: true
     working: false
     file: "/app/backend/server.py"
-    stuck_count: 1
+    stuck_count: 2
     priority: "high"
-    needs_retesting: true
+    needs_retesting: false
     status_history:
         - working: false
           agent: "main"
           comment: "Fixed Gemini model configuration - changed from .with_model('openai', 'gpt-4o-mini') to .with_model('gemini', 'gemini-2.0-flash'). Also updated system message to be more appropriate for department assistant role."
+        - working: false
+          agent: "testing"
+          comment: "CRITICAL ISSUE: Gemini AI integration is failing with 'litellm.InternalServerError: OpenAIException - Connection error'. Direct testing of emergentintegrations library works perfectly outside server context, but fails within FastAPI server environment. All API endpoints work correctly, but AI responses return error message. Root cause appears to be network/environment issue in server context preventing LiteLLM from connecting to AI services."
 
   - task: "Chat Management API"
     implemented: true
@@ -128,6 +131,9 @@ backend:
         - working: true
           agent: "main"
           comment: "Chat creation, message sending, and chat listing functionality should be working based on existing code."
+        - working: true
+          agent: "testing"
+          comment: "✅ All chat management APIs working correctly: GET /api/chats (200), POST /api/chats (200), GET /api/chats/{id}/messages (200), POST /api/chats/{id}/messages (200). Chat creation, persistence, and message storage all functioning properly."
 
   - task: "MongoDB Integration"
     implemented: true
@@ -140,6 +146,9 @@ backend:
         - working: true
           agent: "main"
           comment: "MongoDB connection and data persistence for chats and messages appears to be implemented correctly."
+        - working: true
+          agent: "testing"
+          comment: "✅ MongoDB integration working perfectly. Chat and message data persisting correctly, last_message updates working, timestamps accurate. Database operations all successful."
 
 frontend:
   - task: "Chat Interface"
