@@ -5,7 +5,7 @@ from datetime import datetime
 import time
 
 class EmpresasAPITester:
-    def __init__(self, base_url="https://565b705f-13ed-4af1-986e-3556c33fa33f.preview.emergentagent.com"):
+    def __init__(self, base_url="https://ae2d4601-fe42-4b0d-87e8-341d5f2788e6.preview.emergentagent.com"):
         self.base_url = base_url
         self.tests_run = 0
         self.tests_passed = 0
